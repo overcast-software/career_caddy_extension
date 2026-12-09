@@ -44,28 +44,108 @@ export function ccGrabPayload(): PagePayload {
 }
 
 /**
- * Injected. Counts cross-origin iframes.
+ * One cross-origin iframe the panel could not read, as measured in the page.
+ *
+ * FACTS ONLY. The rule that turns these into "this one could hold the form"
+ * lives in domain/unreachable-frames.ts, where it can be tested; nothing in
+ * this file can be, because it only ever runs inside a page.
+ */
+export interface UnreachableFrame {
+  /**
+   * Hostname of the frame's resolved `src`, lowercased — or '' when there is
+   * none a sentence could point at (about:blank, srcdoc, javascript:).
+   */
+  host: string;
+  /** Rendered size in whole CSS pixels. 0×0 for display:none. */
+  width: number;
+  height: number;
+  /**
+   * Rendered somewhere inside the document: not display:none, not
+   * visibility:hidden, not parked off the document's own edge.
+   */
+  visible: boolean;
+  /**
+   * It, or an ancestor, is `position: fixed` — pinned to the viewport rather
+   * than in the document flow. Chat widgets, consent overlays and sticky ads
+   * are; application forms are not.
+   */
+  fixed: boolean;
+}
+
+/**
+ * Injected. Reports every cross-origin iframe, with enough geometry to judge it.
  *
  * `allFrames: true` reaches same-origin subframes only, so an embedded ATS
  * form (Greenhouse inside company.com/careers is the classic) is invisible.
- * Knowing HOW MANY frames were unreadable is what lets the UI say "this form
- * is somewhere I'm not allowed to look" instead of "nothing found" — the same
- * words for a permission boundary and for user error is the worst possible
+ * Knowing WHICH frames were unreadable is what lets the UI say "the form may
+ * be inside boards.greenhouse.io" instead of "nothing found" — the same words
+ * for a permission boundary and for user error is the worst possible
  * diagnostic.
+ *
+ * This used to return a bare COUNT, and the count was always ≥ 1: every ad
+ * slot, analytics beacon, consent manager and chat widget on a commercial job
+ * board is a cross-origin iframe too (CCEXT-62). So the panel told the user
+ * their form was inside a frame it could not read while sitting on a listing
+ * page that had no form at all. A per-frame report is what lets a pure
+ * function decide which — if any — could plausibly hold a form, and name it.
+ *
+ * Measures, does not classify. The thresholds live in domain/ so they can be
+ * tested.
  */
-export function ccCountUnreachableFrames(): number {
-  let blocked = 0;
+export function ccReportUnreachableFrames(): UnreachableFrame[] {
+  const out: UnreachableFrame[] = [];
   const frames = document.querySelectorAll('iframe');
   for (let i = 0; i < frames.length; i++) {
     const frame = frames[i];
     if (!frame) continue;
+
+    let reachable = false;
     try {
       // Cross-origin frames throw here rather than returning null in some
-      // engines, so both paths have to count as blocked — that IS the signal.
-      if (!frame.contentDocument) blocked++;
+      // engines, so both paths have to count as unreachable — that IS the
+      // signal.
+      reachable = !!frame.contentDocument;
     } catch {
-      blocked++;
+      reachable = false;
     }
+    if (reachable) continue;
+
+    // The IDL `src` is the RESOLVED URL, so a relative attribute still yields
+    // a host. about:blank, srcdoc and javascript: have no hostname and are
+    // reported as '' — real, unreadable, and impossible to name.
+    let host = '';
+    try {
+      if (frame.src) host = new URL(frame.src).hostname.toLowerCase();
+    } catch {
+      host = '';
+    }
+
+    const rect = frame.getBoundingClientRect();
+    const width = Math.round(rect.width);
+    const height = Math.round(rect.height);
+
+    const style = getComputedStyle(frame);
+    const visible =
+      width > 0 &&
+      height > 0 &&
+      style.display !== 'none' &&
+      style.visibility !== 'hidden' &&
+      // Parked off the document's own edge (`left: -9999px`) is the other way
+      // to hide a frame without display:none. Scrolled past is NOT this: the
+      // rect is viewport-relative, so the scroll is added back first.
+      rect.right + window.scrollX > 0 &&
+      rect.bottom + window.scrollY > 0;
+
+    // Walk UP for `fixed`. A chat widget's iframe is an ordinary element; the
+    // DIV pinning it to the corner is what carries `position: fixed`, and the
+    // same goes for a consent overlay or a sticky ad. An embedded application
+    // form sits in the document flow — nobody pins one.
+    let fixed = false;
+    for (let el: Element | null = frame; el && !fixed; el = el.parentElement) {
+      if (getComputedStyle(el).position === 'fixed') fixed = true;
+    }
+
+    out.push({ host, width, height, visible, fixed });
   }
-  return blocked;
+  return out;
 }

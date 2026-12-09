@@ -28,6 +28,7 @@ import type {
 } from '../domain/answer-desk.ts';
 import { autoInsertDecision } from '../domain/answer-reuse.ts';
 import { parseGolfMessage } from '../domain/messages.ts';
+import { scanNoteFor } from '../domain/unreachable-frames.ts';
 import { SELF_HOSTS } from '../lib/api.ts';
 import { application } from './application.ts';
 import { errorLog } from './errors.ts';
@@ -216,11 +217,17 @@ class AnswerDesk {
       // the user can correct by trying harder. Saying "no questions found"
       // when the truth is "this form is somewhere I am not allowed to look" is
       // the worst possible diagnostic — it reads as "you did it wrong".
-      const blocked = await page.countBlockedFrames();
-      this.scanNote =
-        blocked > 0
-          ? "This form is inside an embedded frame the extension can't read. Generate the answer here and copy it across."
-          : 'No labelled questions found on this page.';
+      //
+      // CCEXT-62: the opposite error is just as bad. This used to fire on
+      // `blocked > 0`, and on a commercial job board that is every page — ad
+      // slots, beacons, consent managers and chat widgets are cross-origin
+      // iframes too — so a LISTING with no form told the user their form was
+      // in a frame. The decision now runs on a per-frame report and blames
+      // only a frame shaped like a form, naming its host so the claim can be
+      // checked. The rule is domain/unreachable-frames.ts, and it is tested.
+      const frames = await page.reportUnreachableFrames();
+      if (startedUrl !== page.url) return; // superseded while we measured
+      this.scanNote = scanNoteFor(frames);
       return;
     }
 
