@@ -99,6 +99,26 @@ export function jobPostFromIncluded(
 }
 
 /**
+ * Did the sideload name a company it could not resolve?
+ *
+ * CCEXT-39. The match poll asks `/job-applications/<id>/?include=job-post,company`,
+ * and that `company` is the APPLICATION's — a separate to-one from the post's
+ * (`JobApplicationSerializer.relationships`). The api's include parser takes
+ * flat names only, so there is no query that sideloads the post's company
+ * from that endpoint; `toJobPost` then resolves the post's company rel
+ * against an array that holds a different company, or none, and the name
+ * comes back null while the id is right there.
+ *
+ * True means "fetch the post itself to learn the name". False covers both
+ * "resolved" and "the post has no company at all" — nothing to fetch in
+ * either case, so a caller keyed on this never spends a round-trip to learn
+ * what it already knows.
+ */
+export function companyUnresolved(post: JobPost): boolean {
+  return post.company === null && post.companyId !== null;
+}
+
+/**
  * Would linking this page to `post` destroy an apply link it already has?
  *
  * Pulled out of the click handler and given a name because it is the one

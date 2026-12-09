@@ -1,7 +1,8 @@
 import { request } from '../lib/api.ts';
-import { jobPostFromIncluded } from '../domain/job-post.ts';
+import { companyUnresolved, jobPostFromIncluded } from '../domain/job-post.ts';
 import type { JobPost } from '../domain/job-post.ts';
 import type { JsonApiResource } from '../lib/api.ts';
+import { fetchPost } from './posts.ts';
 
 /**
  * CC-135 — ask Career Caddy to find the job post, when the ladder could not.
@@ -111,10 +112,27 @@ export async function pollMatchApplication(
   const ctx = attrs.match_context && typeof attrs.match_context === 'object' ? attrs.match_context : {};
   const jpId = resp.data?.data?.relationships?.['job-post']?.data?.id ?? null;
 
+  let found = jpId ? jobPostFromIncluded(String(jpId), resp.data?.included ?? []) : null;
+
+  // CCEXT-39. The `company` sideloaded above is the APPLICATION's company, not
+  // the post's — two independent to-ones on JobApplicationSerializer — and the
+  // api's include parser does not walk `job-post.company`, so the post's
+  // company resolves from that array only when the two happen to coincide.
+  // The apply page rarely yields a company at all (CCEXT-27/28), so on the
+  // common path `found.company` is null and the card falls back to the host —
+  // which on a shared ATS is the SAME string the wrong match would show
+  // (CC-240: Block vs Golden Analytics, both ats.rippling.com). Fetch the post
+  // itself for its company; keep the sideload-built post if that fails, so a
+  // blip degrades to "company unknown" rather than to "no match".
+  if (found && companyUnresolved(found)) {
+    const direct = await fetchPost(apiKey, found.id);
+    if (direct) found = direct;
+  }
+
   return {
     status: ctx.status ?? null,
     confidence: typeof ctx.confidence === 'number' ? ctx.confidence : null,
     rationale: ctx.rationale ?? '',
-    found: jpId ? jobPostFromIncluded(String(jpId), resp.data?.included ?? []) : null,
+    found,
   };
 }
