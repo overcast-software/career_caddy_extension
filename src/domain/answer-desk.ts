@@ -213,18 +213,21 @@ export function buildEntries(
  * form that would be about six wrong marks for every right one. `control`
  * already draws the line and its own comment says so.
  *
- * `anchored` IS DELIBERATELY NOT CONSULTED, and that changed with the move to
- * a field anchor. It reported whether the scanner managed to stamp a LABEL,
- * and so it refused anchorless rungs (`aria-label`, placeholder, field name),
- * anchors inside a `<label>`, and anchors shared by two fields. None of those
- * are properties of a field: the field is exact, always present, never shared
- * and never a guess, because it already carries `data-cc-field` in order to be
- * written into.
+ * There is no label-side eligibility here, and there must not be. The scanner
+ * used to carry a `ScannedField.anchored` flag that reported whether it had
+ * managed to stamp a LABEL, refusing anchorless rungs (`aria-label`,
+ * placeholder, field name), anchors inside a `<label>`, and anchors shared by
+ * two fields. None of those are properties of a field: the field is exact,
+ * always present, never shared and never a guess, because it already carries
+ * `data-cc-field` in order to be written into. The flag stopped being
+ * consulted when the mark moved to the field and was deleted outright in
+ * CCEXT-83 along with the label stamping that fed it.
  *
- * Leaving the clause in would have been the quiet failure — everything still
+ * Consulting any such flag would be the quiet failure — everything still
  * builds, the marks just never appear on weak-labelled questions, which is the
  * extra coverage the redirect was supposed to BUY. The panel still flags those
- * rows as having a guessed label; that is a display concern, not a paint one.
+ * rows as having a guessed label (`weak`); that is a display concern, not a
+ * paint one.
  *
  * Pure, so the rule is testable without a page.
  */

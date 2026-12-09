@@ -6,7 +6,6 @@ import { ccGrabLadderSignals } from '../injected/grab-ladder-signals.ts';
 import { ccGrabExcerpt } from '../injected/grab-excerpt.ts';
 import {
   CC_FIELD_ATTR,
-  CC_GOLF_ATTR,
   ccResolveFieldInPage,
   ccWriteFieldInPage,
 } from '../injected/resolve-field.ts';
@@ -307,7 +306,7 @@ class PageState {
         target: { tabId: this.tabId, allFrames: true },
         func: ccResolveFieldInPage,
         // Through `args`, never a closure — see scripts/injected-gate.mjs.
-        args: [CC_FIELD_ATTR, 'scan', CC_GOLF_ATTR],
+        args: [CC_FIELD_ATTR, 'scan'],
       });
     } catch {
       return [];
