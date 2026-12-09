@@ -16,6 +16,17 @@ import type { JobPost } from '../domain/job-post.ts';
  * over a `@tracked` array covers all three. The sequence guard that survived
  * lives in state/link-picker.ts with a comment about why — it guards the fetch
  * race, which reactivity has nothing to say about.
+ *
+ * ── THE DOM FOLLOWS THE STATE, NOT THE OTHER WAY ROUND (CCEXT-103) ─────────
+ *
+ * Two things on this card used to be owned by the DOM and merely observed by
+ * the state: whether the disclosure was open (read off `<details>` in the
+ * toggle handler, the handler being the ONLY thing that ever loaded) and what
+ * the search box said (the state kept a trimmed copy). A screenshot caught
+ * both lying at once — disclosure open, box reading "roblox", picker `idle`
+ * with its region blank. Now `picker.open` drives the `open` attribute,
+ * `picker.query` is the box's text verbatim, and a load is kicked by every
+ * signal that the picker is in use rather than by one event.
  */
 export default class LinkCard extends Component {
   get picker(): typeof linkPicker {
@@ -39,20 +50,29 @@ export default class LinkCard extends Component {
     return trackedPost.isKnown;
   }
 
+  /** Untrimmed, deliberately — the state holds what the box holds. */
   onInput = (event: Event): void => {
-    linkPicker.search((event.target as HTMLInputElement).value.trim());
+    linkPicker.search((event.target as HTMLInputElement).value);
+  };
+
+  /** Enter searches now instead of after the debounce. */
+  onKeydown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    linkPicker.searchNow();
   };
 
   /**
-   * Opening the section loads; closing resets. Loading on open rather than on
-   * panel start means a user who never asks to link never pays for the search.
+   * A cursor in the search box proves the disclosure is open — the box is
+   * not reachable otherwise — so if the picker has not loaded by now, the
+   * toggle did not do its job and this does it instead.
    */
+  onFocus = (): void => {
+    linkPicker.ensureLoaded();
+  };
+
   onToggle = (event: Event): void => {
-    if ((event.target as HTMLDetailsElement).open) {
-      void linkPicker.load();
-    } else {
-      linkPicker.reset();
-    }
+    linkPicker.setOpen((event.target as HTMLDetailsElement).open);
   };
 
   link = (post: JobPost): void => {
@@ -61,7 +81,7 @@ export default class LinkCard extends Component {
 
   <template>
     {{#if this.picker.canLink}}
-    <details class="lp" {{on "toggle" this.onToggle}}>
+    <details class="lp" open={{this.picker.open}} {{on "toggle" this.onToggle}}>
       <summary class="lp__summary">
         {{#if this.alreadyKnown}}
           Link this page to a different job post
@@ -83,6 +103,8 @@ export default class LinkCard extends Component {
         placeholder="Search your posts…"
         value={{this.picker.query}}
         {{on "input" this.onInput}}
+        {{on "keydown" this.onKeydown}}
+        {{on "focus" this.onFocus}}
       />
 
       {{#if this.picker.status}}
@@ -91,28 +113,21 @@ export default class LinkCard extends Component {
         </p>
       {{/if}}
 
-      {{#if (isSearching this.picker.state this.picker.resultsAreCurrent)}}
-        {{! Also covers the gap between a keystroke and its fetch, when the
-            rows on screen still answer the PREVIOUS query. }}
-        <p class="lp__empty">Searching…</p>
-      {{else if (is this.picker.state "empty")}}
-        {{! Deliberately different words for "your search matched nothing" and
-            "you have no posts" — the first is a hint to retype, the second is
-            not, and one message for both sends people looking for a bug. }}
-        <p class="lp__empty">
-          {{#if this.picker.query}}
-            No posts match that search.
-          {{else}}
-            No tracked jobs yet.
-          {{/if}}
-        </p>
-      {{else if (is this.picker.state "ready")}}
+      {{#if this.picker.outcomeText}}
+        {{!-- Its own line, not the status line: a search clears status on every
+            debounce tick, and a confirmation that can vanish 250 ms after the
+            click is the silence CCEXT-93 was filed about. --}}
+        <p class="lp__status is-ok">{{this.picker.outcomeText}}</p>
+      {{/if}}
+
+      {{#if this.picker.region.rows}}
         <ul class="lp__list">
           {{#each this.picker.results key="id" as |post|}}
             <li class="lp__row">
               <button
                 type="button"
-                class="lp__pick {{confirmClass (this.picker.needsConfirm post)}}"
+                class="lp__pick {{confirmClass (this.picker.needsConfirm post)}} {{currentClass (this.picker.isCurrentLink post)}}"
+                aria-current={{if (this.picker.isCurrentLink post) "true"}}
                 disabled={{isLinking this.picker.linkingId post.id}}
                 {{on "click" (pick this.link post)}}
               >
@@ -120,26 +135,27 @@ export default class LinkCard extends Component {
                 {{#if post.company}}
                   <span class="lp__company">{{post.company}}</span>
                 {{/if}}
-                {{#if (this.picker.needsConfirm post)}}
+                {{#if (this.picker.isCurrentLink post)}}
+                  {{!-- The three relationship states a row can be in, each with
+                      its own words. "Current" and "no link" used to render
+                      identically and mean opposite things. --}}
+                  <span class="lp__current">linked to this page</span>
+                {{else if (this.picker.needsConfirm post)}}
                   <span class="lp__warn">has an apply link — click twice</span>
                 {{/if}}
               </button>
             </li>
           {{/each}}
         </ul>
+      {{else}}
+        {{!-- Two branches, both terminal. Which sentence — Searching…, no match,
+            empty library, error, idle — is decided in domain/link-picker.ts
+            over the whole matrix, so no PickerState can render blank here. --}}
+        <p class="lp__empty">{{this.picker.region.message}}</p>
       {{/if}}
     </details>
     {{/if}}
   </template>
-}
-
-function is(state: string, want: string): boolean {
-  return state === want;
-}
-
-/** Searching, OR showing rows that answer a query the user has moved past. */
-function isSearching(state: string, resultsAreCurrent: boolean): boolean {
-  return state === 'loading' || (state === 'ready' && !resultsAreCurrent);
 }
 
 function errorClass(isError: boolean): string {
@@ -148,6 +164,10 @@ function errorClass(isError: boolean): string {
 
 function confirmClass(needsConfirm: boolean): string {
   return needsConfirm ? 'lp__pick--confirm' : '';
+}
+
+function currentClass(isCurrent: boolean): string {
+  return isCurrent ? 'lp__pick--current' : '';
 }
 
 function isLinking(linkingId: string | null, id: string): boolean {

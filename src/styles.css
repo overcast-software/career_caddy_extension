@@ -648,6 +648,7 @@ h1 {
 
 .lp__status { margin: 8px 0 0; font-size: 11px; color: var(--text-muted); }
 .lp__status.is-err { color: var(--error); }
+.lp__status.is-ok { color: var(--success); }
 .lp__empty { margin: 8px 0 0; font-size: 11px; color: var(--text-muted); }
 
 .lp__list {
@@ -684,6 +685,7 @@ h1 {
 .lp__title { display: block; font-size: 12px; font-weight: 600; line-height: 1.35; }
 .lp__company { display: block; font-size: 11px; color: var(--text-muted); }
 .lp__warn { display: block; margin-top: 2px; font-size: 10px; color: var(--error); }
+.lp__current { display: block; margin-top: 2px; font-size: 10px; font-weight: 600; color: var(--success); }
 .lp__note { margin: 8px 0 0; font-size: 11px; color: var(--text-muted); }
 
 /* --- quick copy -------------------------------------------------------- */
