@@ -1,6 +1,6 @@
 import { tracked } from '@glimmer/tracking';
-import { ccGrabPayload, ccCountUnreachableFrames } from '../injected/grab-payload.ts';
-import type { PagePayload } from '../injected/grab-payload.ts';
+import { ccGrabPayload, ccReportUnreachableFrames } from '../injected/grab-payload.ts';
+import type { PagePayload, UnreachableFrame } from '../injected/grab-payload.ts';
 import { ccGrabHints } from '../injected/grab-hints.ts';
 import { ccGrabLadderSignals } from '../injected/grab-ladder-signals.ts';
 import { ccGrabExcerpt } from '../injected/grab-excerpt.ts';
@@ -62,8 +62,13 @@ class PageState {
   @tracked title = '';
   @tracked tabId: number | undefined;
   @tracked isCareerCaddy = false;
-  /** Cross-origin frames we cannot read — an embedded ATS form lives here. */
-  @tracked blockedFrames = 0;
+  /**
+   * Cross-origin frames we cannot read, as last measured. An embedded ATS form
+   * lives in one of these — but so does every ad slot and chat widget, which
+   * is why this is a REPORT and not a count (CCEXT-62).
+   * domain/unreachable-frames.ts decides which, if any, could hold the form.
+   */
+  @tracked unreachableFrames: UnreachableFrame[] = [];
 
   /** Monotonic; a response whose ticket is stale is dropped, not rendered. */
   private ticket = 0;
@@ -282,8 +287,10 @@ class PageState {
    * Greenhouse setup is an ATS form embedded in company.com/careers, and
    * reading only the top frame finds no questions at all on exactly the pages
    * this feature exists for. Cross-origin frames stay invisible — that is a
-   * permission boundary, and countBlockedFrames() is how the panel says so
-   * instead of letting it read as "this form has no questions".
+   * permission boundary, and reportUnreachableFrames() is how the panel says
+   * so instead of letting it read as "this form has no questions" — but only
+   * when one of them is shaped like a form, because every ad slot is a
+   * cross-origin frame too (CCEXT-62).
    *
    * `frameId` rides along because the WRITE has to go back into the same frame
    * the field came from.
@@ -451,18 +458,44 @@ class PageState {
     void tabId;
   }
 
-  async countBlockedFrames(): Promise<number> {
-    if (this.tabId === undefined) return 0;
+  /**
+   * Every cross-origin iframe in the top frame, measured.
+   *
+   * TOP FRAME ONLY — `{ tabId }` with no `allFrames`. A cross-origin frame
+   * nested inside a same-origin subframe is therefore not reported, which is
+   * the false-NEGATIVE half of CCEXT-62 and is still open; this method's
+   * callers fix the false positive. Widening the target means merging one
+   * report per frame, and is its own piece of work.
+   *
+   * The result is facts — host, size, rendered, pinned. The judgement about
+   * which of them could hold a form is domain/unreachable-frames.ts, where it
+   * is tested; nothing that runs inside a page can be.
+   */
+  async reportUnreachableFrames(): Promise<UnreachableFrame[]> {
+    if (this.tabId === undefined) return [];
     try {
       const [hit] = await chrome.scripting.executeScript({
         target: { tabId: this.tabId },
-        func: ccCountUnreachableFrames,
+        func: ccReportUnreachableFrames,
       });
-      this.blockedFrames = typeof hit?.result === 'number' ? hit.result : 0;
+      const report = hit?.result;
+      this.unreachableFrames = Array.isArray(report) ? report : [];
     } catch {
-      this.blockedFrames = 0;
+      this.unreachableFrames = [];
     }
-    return this.blockedFrames;
+    return this.unreachableFrames;
+  }
+
+  /**
+   * How many cross-origin frames there are, with no judgement about them.
+   *
+   * Still what SendCard reports when a capture comes back empty or tiny: "N
+   * frame(s) are cross-origin" is true as a count, and that wording already
+   * hedges ("may", "probably"). The answer desk's note was the one making a
+   * flat claim off this number; it reads the report now (CCEXT-62).
+   */
+  async countBlockedFrames(): Promise<number> {
+    return (await this.reportUnreachableFrames()).length;
   }
 }
 
