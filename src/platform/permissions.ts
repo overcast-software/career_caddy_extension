@@ -24,15 +24,26 @@
  *
  * Per-origin, deliberately. A broad `https://*&#47;*` would be one prompt
  * forever, but the whole point of asking is that the user can say yes to a job
- * board and never be asked about their bank. Returns null for anything not
- * http(s): chrome://, about:, file:// and the like cannot be granted and must
- * not be offered.
+ * board and never be asked about their bank. Returns null for anything that
+ * cannot be granted, which must then not be offered: chrome://, about:,
+ * file:// — AND plain http.
+ *
+ * WHY http IS UNGRANTABLE (CCEXT-64): Chrome refuses `permissions.request()`
+ * for any pattern the manifest's `optional_host_permissions` does not cover,
+ * and manifest.mjs declares `https://*&#47;*` only. This function used to
+ * return `http://host/*`, so an http page reached `needs-grant`, the panel
+ * offered Enable, Chrome refused, and the user read "The browser refused the
+ * permission request" with nothing to do about it — a state offering an
+ * action it cannot perform, the one failure the access state machine exists
+ * to prevent. Returning null here routes http to `ungrantable`, whose message
+ * is already honest. The manifest is the spec; this mirrors it rather than
+ * widening what a store reviewer reads (RELEASING.md).
  */
 export function originPatternFor(url: string): string | null {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-    return `${parsed.protocol}//${parsed.hostname}/*`;
+    if (parsed.protocol !== 'https:') return null;
+    return `https://${parsed.hostname}/*`;
   } catch {
     return null;
   }
