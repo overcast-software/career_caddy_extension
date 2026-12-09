@@ -68,7 +68,7 @@ export default class AccessGate extends Component {
 
     {{else if (isUngrantable this.access.state)}}
       <p class="gate__note">
-        Nothing to read on this kind of page — open a job posting.
+        Nothing to read on this kind of page — only https pages can be granted. Open a job posting.
       </p>
     {{/if}}
   </template>

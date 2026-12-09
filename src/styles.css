@@ -1163,8 +1163,23 @@ h1 {
 .qp__pick:hover { background: var(--bg-soft); }
 .qp__pick.is-selected { background: var(--accent-50); }
 /* Fixed width so the question text sits on the same left edge whether or not
-   this row holds the flag — the selection must not shift the list. */
-.qp__flag { flex: 0 0 1.1em; font-size: 12px; line-height: 1.4; }
+   this row holds the flag — the selection must not shift the list.
+   CCEXT-68: `flex: 0 0 1.1em` alone did NOT achieve that. A flex item's
+   min-width defaults to `auto` = its content width, and the ⛳ glyph at 12px
+   renders ~14.4px against a 13.2px basis (1.1em resolves against THIS
+   element's 12px, not the row's), so the flagged row was ~1px wider and the
+   text shifted. `min-width: 0` is the load-bearing line; 18px clears U+26F3
+   in Noto Color / Segoe UI / Apple Color Emoji, all of which draw it wider
+   than its nominal em. The glyph itself stays a fixed-colour emoji — the one
+   mark in the panel that does not theme — by the same deliberate exception
+   quick-copy-card.gts makes; an `icon.gts` entry would retire it. */
+.qp__flag {
+  flex: 0 0 18px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
 .qp__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .qp__q { font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .qp__meta { font-size: 10px; color: var(--text-muted); }
