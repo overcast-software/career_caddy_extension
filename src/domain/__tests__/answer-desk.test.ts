@@ -34,7 +34,6 @@ function textField(over: Partial<PageQuestion> = {}): PageQuestion {
     label: 'Why do you want to work here?',
     occurrence: 0,
     frameId: 0,
-    anchored: true,
     ...over,
   } as PageQuestion;
 }
@@ -50,7 +49,6 @@ function choiceField(over: Partial<PageQuestion> = {}): PageQuestion {
     label: 'Are you authorized to work in the US?',
     occurrence: 0,
     frameId: 0,
-    anchored: false,
     ...over,
   } as PageQuestion;
 }
@@ -419,24 +417,23 @@ describe('decorationItems', () => {
     expect(decorationItems(entries)).toEqual([]);
   });
 
-  it('marks a prose field the scanner could not anchor — the anchor moved to the FIELD', () => {
-    // THIS TEST WAS INVERTED DELIBERATELY. It used to assert the opposite, and
-    // it was right to, because the mark was a `::after` on the LABEL: an
+  it('marks a prose field whose label was only guessed — `weak` is a display flag, not a paint rule', () => {
+    // This test used to be about `ScannedField.anchored`, and it was once
+    // asserting the opposite: when the mark was a `::after` on the LABEL, an
     // anchorless rung (aria-label / placeholder / name), an anchor inside a
     // `<label>`, or an anchor shared with another field (CCEXT-57) meant there
-    // was no node to paint on, so `anchored: false` had to mean no mark.
+    // was no node to paint on, so no mark. The mark then moved to the FIELD,
+    // which is exact, always present, never shared and never a guess — it
+    // already carries `data-cc-field` so the answer can be written into it —
+    // and `anchored` was deleted with the label stamping in CCEXT-83.
     //
-    // The mark is now a real element anchored to the FIELD, which is exact,
-    // always present, never shared and never a guess — it already carries
-    // `data-cc-field` so the answer can be written into it. Every reason
-    // `anchored` existed is a property of labels, so consulting it here would
-    // now silently drop marks on exactly the weak-labelled questions the
-    // redirect was meant to GAIN. That failure would not have shown up in a
-    // build or a type error, only as marks quietly not appearing.
-    //
-    // `anchored` still means something to the PANEL, which flags those rows as
-    // having a guessed label. It just no longer decides what gets painted.
-    const entries = buildEntries([textField({ control: 'textarea', anchored: false })], {});
+    // What remains of that idea is `weak`: the ladder reached the label by a
+    // guess rather than an exact rung. The panel shows it as "label guessed"
+    // (components/question-picker.gts) and that is ALL it does. If this rule
+    // ever consulted it, marks would silently stop appearing on exactly the
+    // weak-labelled questions the field anchor was meant to GAIN — a failure
+    // no build or type error would catch, only marks quietly not appearing.
+    const entries = buildEntries([textField({ control: 'textarea', weak: true })], {});
     expect(decorationItems(entries)).toHaveLength(1);
   });
 
