@@ -44,7 +44,7 @@ export default class Section extends Component<SectionSignature> {
   }
 
   /**
-   * Reading `layout.mode` / `layout.openIds` inside a getter is what
+   * Reading `layout.mode` / `layout.openId` inside a getter is what
    * subscribes this component to them. Autotracking records the dependency at
    * the moment of the read — there is no subscribe call and nothing to tear
    * down, which is why a module-scoped singleton works here at all.
@@ -64,7 +64,7 @@ export default class Section extends Component<SectionSignature> {
     if (layout.mode === 'tabs') {
       return resolveActiveId(this.args.sections, layout.activeId) === this.args.id;
     }
-    return layout.openIds.has(this.args.id);
+    return layout.openId === this.args.id;
   }
 
   toggle = (): void => layout.toggle(this.args.id);

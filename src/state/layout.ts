@@ -1,4 +1,6 @@
 import { tracked } from '@glimmer/tracking';
+import { carryPlace, toggleOpen } from '../domain/sections.ts';
+import type { LayoutMode, OpenId } from '../domain/sections.ts';
 
 /**
  * Tabs or accordion — and the ability to change your mind cheaply.
@@ -13,7 +15,9 @@ import { tracked } from '@glimmer/tracking';
  * Rather than guess, this makes the choice a runtime toggle over the same
  * components. Switching layout is a container swap, not a rewrite.
  */
-export type LayoutMode = 'accordion' | 'tabs';
+// The type itself lives in domain/sections.ts so the mode-switch rule
+// (carryPlace) can be pure and tested; re-exported so callers keep one import.
+export type { LayoutMode } from '../domain/sections.ts';
 
 const STORAGE_KEY = 'ccLayoutMode';
 const QC_EXPANDED_KEY = 'ccQuickCopyExpanded';
@@ -38,8 +42,15 @@ class LayoutState {
    */
   @tracked mode: LayoutMode = 'accordion';
 
-  /** Accordion: any number open. A Set, so membership is the open state. */
-  @tracked openIds: ReadonlySet<string> = new Set(['page']);
+  /**
+   * Accordion: the ONE open section, or null when all are collapsed.
+   *
+   * Was a `Set<string>` described as "any number open" — which is a
+   * disclosure set, not an accordion, and is why the panel only ever grew
+   * (CCEXT-104). The transition is domain/sections.ts:toggleOpen; this just
+   * holds its answer. Not persisted: every boot opens `page`.
+   */
+  @tracked openId: OpenId = 'page';
 
   /** Tabs: exactly one active. */
   @tracked activeId = 'page';
@@ -99,15 +110,12 @@ class LayoutState {
 
   setMode(mode: LayoutMode): void {
     this.mode = mode;
-    // Carry the user's place across the switch rather than resetting it.
-    // Going accordion -> tabs collapses "several open" into "the first open
-    // one is active"; tabs -> accordion opens the tab you were looking at.
-    if (mode === 'tabs') {
-      const first = [...this.openIds][0];
-      if (first) this.activeId = first;
-    } else {
-      this.openIds = new Set([this.activeId]);
-    }
+    // Carry the user's place across the switch rather than resetting it. The
+    // rule is domain/sections.ts:carryPlace; with one open section it is exact
+    // in both directions, so a round-trip lands where it started.
+    const next = carryPlace(mode, { activeId: this.activeId, openId: this.openId });
+    this.activeId = next.activeId;
+    this.openId = next.openId;
     this.persist(mode);
   }
 
@@ -160,13 +168,11 @@ class LayoutState {
       this.activeId = id;
       return;
     }
-    // A NEW Set, not .add()/.delete(). Autotracking fires when the PROPERTY is
-    // reassigned; mutating the existing Set in place changes no property, so
-    // nothing would re-render. Same rule as reassigning an array.
-    const next = new Set(this.openIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    this.openIds = next;
+    // One open, or none — domain/sections.ts:toggleOpen is the whole machine.
+    // Reassigning the property is what autotracking sees; holding a single id
+    // rather than a Set also removes the "mutated in place, nothing
+    // re-rendered" trap the old version had to warn about.
+    this.openId = toggleOpen(this.openId, id);
   }
 
   // NOTE: there is deliberately no `isVisible(id)` here any more (CCEXT-88).

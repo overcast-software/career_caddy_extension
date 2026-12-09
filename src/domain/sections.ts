@@ -75,3 +75,90 @@ export function resolveActiveId(
 export function tabLabel(spec: SectionSpec): string {
   return spec.short ?? spec.title;
 }
+
+/**
+ * Which layout the panel is in. Defined here rather than in state/layout.ts
+ * so the switch rule below (`carryPlace`) can be pure and tested; state
+ * re-exports it, so callers still import it from there.
+ */
+export type LayoutMode = 'accordion' | 'tabs';
+
+/**
+ * Accordion: the ONE open section, or `null` when every section is collapsed.
+ *
+ * A single id, not a Set — the type is the fix for CCEXT-104. The first cut
+ * kept a `Set<string>` and toggled membership, which is a disclosure set:
+ * opening a section never closed its sibling, so the panel "just gets bigger
+ * and noisier" (Doug, 2026-08-25). Holding one id makes a multi-open
+ * accordion unrepresentable rather than merely avoided.
+ */
+export type OpenId = string | null;
+
+/**
+ * The accordion's whole state machine: what is open after a header click.
+ *
+ * Opening a section closes whichever was open. Clicking the OPEN section's
+ * header collapses it and leaves none open — allowed on purpose, because the
+ * headers carry live summaries (the host, "2/5 answered", tracked state), so
+ * a fully collapsed panel still reports the page, in four lines instead of a
+ * scroll.
+ */
+export function toggleOpen(open: OpenId, clicked: string): OpenId {
+  return open === clicked ? null : clicked;
+}
+
+/**
+ * Where the user is, in both layouts' terms. Tabs always has exactly one
+ * active section; the accordion has one or none.
+ */
+export interface Place {
+  activeId: string;
+  openId: OpenId;
+}
+
+/**
+ * Carry the user's place across a layout switch instead of resetting it.
+ *
+ *   accordion → tabs   the open section becomes the active tab. If none is
+ *                      open, the previous active tab stands — tabs cannot
+ *                      show nothing.
+ *   tabs → accordion   the active tab opens.
+ *
+ * With one open section both directions are exact, so a round-trip lands
+ * where it started. The Set version took `[...openIds][0]` — "whichever was
+ * clicked first" — which was lossy whenever more than one was open.
+ */
+export function carryPlace(to: LayoutMode, place: Place): Place {
+  if (to === 'tabs') {
+    return { activeId: place.openId ?? place.activeId, openId: place.openId };
+  }
+  return { activeId: place.activeId, openId: place.activeId };
+}
+
+/**
+ * Collapse a SET of open ids to the one the accordion will show.
+ *
+ * The rule: the first id in SECTION ORDER that the set contains. Section
+ * order is the only ordering both ends agree on — a Set iterates in insertion
+ * order, which is whatever click sequence built it, and an array read back
+ * from storage is whatever that Set happened to be. Resolving against the
+ * rendered order gives the same answer however the ids got there, and drops
+ * an id for a section this user can no longer see (a stale `diagnostics`
+ * after losing staff). Returns `null` when none is on screen — unlike
+ * resolveActiveId, all-collapsed is a legitimate accordion state.
+ *
+ * Be clear about what this is for. The ticket assumed a pre-CCEXT-104 build
+ * had persisted `openIds` and that an upgrade would read several back; the
+ * history says it never did — only the mode and two card preferences are
+ * stored, and the open section defaults to `page` on every boot. So nothing
+ * calls this today. It is the rule to apply if the open section is ever
+ * persisted (CCEXT-80 decides whether it should be), written down and tested
+ * once rather than re-derived at the storage boundary later.
+ */
+export function resolveOpenId(
+  sections: readonly SectionSpec[],
+  ids: Iterable<string>,
+): OpenId {
+  const open = new Set(ids);
+  return sections.find((s) => open.has(s.id))?.id ?? null;
+}
