@@ -11,9 +11,13 @@ import { defineConfig } from 'vitest/config';
 // layer with no chrome APIs, no DOM and no network, so its tests need no
 // environment at all. If a test here ever DOES need the Glimmer pipeline,
 // that is the signal the module escaped domain/ and belongs elsewhere.
+//
+// scripts/ is the other place with nothing to mock: the build gates are plain
+// node, and injected-gate.test.mjs pins the free-identifier analysis to the
+// probe cases that found CCEXT-85.
 export default defineConfig({
   test: {
-    include: ['src/domain/**/*.test.ts'],
+    include: ['src/domain/**/*.test.ts', 'scripts/**/*.test.mjs'],
     environment: 'node',
   },
 });

@@ -57,7 +57,7 @@ npm run typecheck        # glint — templates included
 | `gate:layering` | a value import in `injected/`, impurity in `domain/`, a component touching `chrome.*`/`fetch`, `world: 'MAIN'` |
 | `typecheck` (glint) | type errors, **including inside `<template>`** |
 | `gate` (`csp-gate.mjs`) | `eval` / `new Function` in the output — per target |
-| `gate:injected` | an injected `ccXxx` function referencing module scope in the **built, minified** output — per target |
+| `gate:injected` | an injected `ccXxx` function referencing module scope in the **built, minified** output — including in default parameter values — or any of the `src/injected` entry points not being found in that output at all; per target |
 
 The CSP one is not a style rule: MV3 permits only `'none'`, `'self'` and
 `'wasm-unsafe-eval'` in `script-src`, so a build containing either is
