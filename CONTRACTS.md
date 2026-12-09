@@ -281,6 +281,7 @@ apply_url, canonical_link_hint, referrer_url, structured_prefill
 |---|---|
 | `GET /api/v1/job-posts/?filter[link]=…&include=company` | "do we know this page?" — also the ladder's T1/T2/T3 |
 | `GET /api/v1/job-posts/?filter[query]=…&sort=-created_at&page[size]=10&include=company` | the link picker, and the ladder's T4/T5 |
+| `GET /api/v1/job-posts/:id?include=company` | the match card's company (CCEXT-39) — the job-application poll's `include=company` is the *application's* company, and the include parser does not walk `job-post.company`, so the post is fetched by id when its company rel went unresolved |
 | `PATCH /api/v1/job-posts/:id` | link picker writes `apply_url` |
 
 > ### ✅ CAPABILITY I DID NOT KNOW THE CLIENT HAD

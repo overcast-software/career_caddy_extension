@@ -1,5 +1,5 @@
 import { request } from '../lib/api.ts';
-import type { JsonApiListDoc } from '../lib/api.ts';
+import type { JsonApiDoc, JsonApiListDoc } from '../lib/api.ts';
 import { toJobPost } from '../domain/job-post.ts';
 import type { JobPost, JobPostAttrs } from '../domain/job-post.ts';
 
@@ -63,6 +63,30 @@ export async function lookupByLink(
   if (!resp.ok) return null;
   const item = resp.data?.data?.[0];
   return item ? toJobPost(item, resp.data?.included ?? []) : null;
+}
+
+/**
+ * One post by id, with its company.
+ *
+ * CCEXT-39. The match poll learns the post's id from the application but
+ * cannot learn the post's company from the same response — that endpoint's
+ * `include=company` is the APPLICATION's company, and the api's include
+ * parser does not walk `job-post.company`. The retrieve route does honour
+ * `include=company` (`views/jobs.py` JobPostViewSet.retrieve builds
+ * `included` from `_parse_include`), so a second, by-id request is the
+ * cheapest honest way to put the right company on the match card.
+ *
+ * `null` is "could not fetch" — 404 for a post the user cannot see, or a
+ * transport failure. Callers already hold a post built from the sideload
+ * and should keep it rather than blank the card.
+ */
+export async function fetchPost(apiKey: string, postId: string): Promise<JobPost | null> {
+  const resp = await request<JsonApiDoc<JobPostAttrs>>(
+    `/api/v1/job-posts/${encodeURIComponent(postId)}?include=company`,
+    { token: apiKey, timeoutMs: 8000 },
+  );
+  if (!resp.ok || !resp.data?.data) return null;
+  return toJobPost(resp.data.data, resp.data.included ?? []);
 }
 
 /**

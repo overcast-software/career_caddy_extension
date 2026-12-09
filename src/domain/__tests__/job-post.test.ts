@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { isAuthWall, jobPostFromIncluded, toJobPost, wouldReplaceApplyUrl } from '../job-post.ts';
+import {
+  companyUnresolved,
+  isAuthWall,
+  jobPostFromIncluded,
+  toJobPost,
+  wouldReplaceApplyUrl,
+} from '../job-post.ts';
 
 describe('toJobPost', () => {
   it('resolves the company from the sideload by (type, id)', () => {
@@ -95,6 +101,51 @@ describe('jobPostFromIncluded', () => {
     expect(
       jobPostFromIncluded('5', [{ id: '6', type: 'job-post', attributes: {} }]),
     ).toBeNull();
+  });
+});
+
+describe('companyUnresolved', () => {
+  // CCEXT-39. The match poll's `included` carries the APPLICATION's company,
+  // so the post's company rel resolves against it only by coincidence.
+  const ja = { id: '2', type: 'company', attributes: { name: 'Block' } };
+
+  it('is true when the post names a company the sideload does not carry', () => {
+    // CC-240's shape: the application's company is Block, the matched post's
+    // company is Golden Analytics (id 7), and only Block was sideloaded.
+    const post = jobPostFromIncluded('5', [
+      {
+        id: '5',
+        type: 'job-post',
+        attributes: { title: 'Security Engineer' },
+        relationships: { company: { data: { id: '7', type: 'company' } } },
+      },
+      ja,
+    ]);
+    expect(post?.company).toBeNull();
+    expect(post && companyUnresolved(post)).toBe(true);
+  });
+
+  it('is false once the company did resolve — nothing to fetch', () => {
+    const post = jobPostFromIncluded('5', [
+      {
+        id: '5',
+        type: 'job-post',
+        attributes: {},
+        relationships: { company: { data: { id: '2', type: 'company' } } },
+      },
+      ja,
+    ]);
+    expect(post?.company).toBe('Block');
+    expect(post && companyUnresolved(post)).toBe(false);
+  });
+
+  it('is false when the post has no company at all — a fetch cannot help', () => {
+    const post = jobPostFromIncluded('5', [
+      { id: '5', type: 'job-post', attributes: {} },
+      ja,
+    ]);
+    expect(post?.companyId).toBeNull();
+    expect(post && companyUnresolved(post)).toBe(false);
   });
 });
 

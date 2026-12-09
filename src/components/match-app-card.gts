@@ -1,6 +1,7 @@
 import Component from '@glimmer/component';
 import { on } from '@ember/modifier';
 import { FRONTEND_ORIGIN } from '../lib/api.ts';
+import { bareHost } from '../domain/ladder.ts';
 import { matchApp } from '../state/match-app.ts';
 import { ladder } from '../state/ladder.ts';
 
@@ -27,6 +28,19 @@ export default class MatchAppCard extends Component {
 
   get postUrl(): string {
     return `${FRONTEND_ORIGIN}/job-posts/${matchApp.found?.id}`;
+  }
+
+  /**
+   * Where the matched POST lives, shown beside its company — not instead of it.
+   *
+   * CCEXT-39 / CC-240: a 90% match put a Block application on a Golden
+   * Analytics post because both sat on ats.rippling.com. The host is exactly
+   * what a shared-ATS false match hides behind, so it is useful context only
+   * when the company is on the card too, where the two can disagree visibly.
+   */
+  get hostLabel(): string | null {
+    const found = matchApp.found;
+    return bareHost(found?.link ?? found?.applyUrl);
   }
 
   /** Stored 0–1; a bare "0.82" reads as a rating out of ten. */
@@ -66,6 +80,14 @@ export default class MatchAppCard extends Component {
         <p class="ma__title">{{this.match.found.title}}</p>
         {{#if this.match.found.company}}
           <p class="ma__company">{{this.match.found.company}}</p>
+        {{else}}
+          {{! Say so, rather than let the host below read as the company. This
+              card exists so a wrong match can be caught; "unknown" is the
+              honest state and a prompt to open the post before accepting. }}
+          <p class="ma__company is-unknown">Company unknown</p>
+        {{/if}}
+        {{#if this.hostLabel}}
+          <p class="ma__host">{{this.hostLabel}}</p>
         {{/if}}
         {{#if this.match.rationale}}
           <p class="ma__why">{{this.match.rationale}}</p>
