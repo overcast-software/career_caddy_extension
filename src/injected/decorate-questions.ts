@@ -3,8 +3,9 @@
  * them down.
  *
  * Read the rules at the top of grab-payload.ts first — all four apply, and
- * rule 4 (no nested named functions) is why the helpers here are an object
- * literal.
+ * rule 4 (no nested named functions) is why the helpers here are object
+ * literals (`h` for geometry and the three DOM listeners, `life` for teardown
+ * and the port acceptor).
  *
  * ── THE MARK IS A REAL ELEMENT, ANCHORED TO THE FIELD ─────────────────────
  *
@@ -142,10 +143,13 @@ interface GolfWindow extends Window {
 /**
  * Paint a mark on each listed field and wait for the panel to connect.
  *
- * Always returns true: a previous install is torn down and replaced rather
- * than treated as a reason to bail (see the guard). The return value is not
- * read by the caller and is kept only so the injection result is not
- * `undefined`.
+ * Returns true when at least one mark was painted and the machinery that keeps
+ * it in place is installed; false when no token resolved to a field in this
+ * frame, in which case NOTHING is installed — no listeners, no observers, no
+ * port acceptor, no flag (CCEXT-82). In both cases a previous install is torn
+ * down and replaced rather than treated as a reason to bail (see the guard).
+ * The caller does not read the value; it is kept only so the injection result
+ * is not `undefined`.
  *
  * `chrome` is available here because `executeScript` runs in the ISOLATED
  * world by default. `scripts/layering-gate.mjs` forbids `world: 'MAIN'`, which
@@ -458,6 +462,21 @@ export function ccDecorateQuestions(
     marks.push({ field, wrapper, box, onScreen: false });
   }
 
+  // NOTHING PAINTED, NOTHING INSTALLED (CCEXT-82).
+  //
+  // Every token resolved to null in this frame. That is reachable, not
+  // hypothetical: `state/answer-desk.ts#decorate` hands over tokens merged
+  // across ALL frames while `state/page.ts#decorateQuestions` injects into
+  // frame 0 only, so a form whose prose fields all live in a same-origin
+  // subframe lands here on every scan. Three global listeners, two observers
+  // and a port acceptor keeping zero marks in place would be pure cost — and
+  // the acceptor would hold this whole closure alive for a port it can never
+  // usefully serve. The panel's `tabs.connect` then finds no listener in this
+  // frame and its port disconnects, which the panel's own onDisconnect handler
+  // already absorbs. Only the repaint guard above matters on this path: a step
+  // change that removed every prose field still has to strip the old marks.
+  if (!marks.length) return false;
+
   // ── keeping them there ──────────────────────────────────────────────────
   //
   // Capture phase so a scroll inside any nested container is caught; passive
@@ -502,40 +521,90 @@ export function ccDecorateQuestions(
 
   h.schedule();
 
-  win.__ccGolfTeardown = (): void => {
-    window.removeEventListener('scroll', h.onScroll, { capture: true });
-    window.removeEventListener('resize', h.onResize);
-    document.removeEventListener('input', h.onInput, { capture: true });
-    resizes.disconnect();
-    visibility.disconnect();
-    if (frame) cancelAnimationFrame(frame);
-    for (let i = 0; i < marks.length; i++) marks[i]!.wrapper.remove();
-    marks.length = 0;
-    delete win.__ccGolfTeardown;
+  // ── and taking them away ────────────────────────────────────────────────
+  //
+  // A second object literal, for the same keepNames reason as `h` (grab-
+  // payload.ts rule 4) and for a reason of its own: both members need a STABLE
+  // IDENTITY. `onConnect` has to be the very reference that was added for
+  // `removeListener` to find it, and `teardown` is compared against the window
+  // flag in the disconnect handler. Separate from `h` only because these two
+  // reach the observers, which do not exist until the loop above has run.
+  const life = {
+    /**
+     * Strip everything this install put on the page and in the runtime.
+     *
+     * Reached from exactly two places, both of which have just checked that
+     * this install is the one the flag names: the repaint guard at the top of
+     * the next call, and our own port's disconnect handler below. So the
+     * `delete` at the end always removes OUR flag, never a successor's.
+     */
+    teardown(): void {
+      window.removeEventListener('scroll', h.onScroll, { capture: true });
+      window.removeEventListener('resize', h.onResize);
+      document.removeEventListener('input', h.onInput, { capture: true });
+      // The acceptor used to be an inline arrow, registered after this
+      // function was assigned and held nowhere, so it could not be removed:
+      // one more permanent `onConnect` listener per scan on every SPA step
+      // change, each pinning its own `h`, sheet and emptied `marks` (CCEXT-82).
+      chrome.runtime.onConnect.removeListener(life.onConnect);
+      resizes.disconnect();
+      visibility.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+      for (let i = 0; i < marks.length; i++) marks[i]!.wrapper.remove();
+      marks.length = 0;
+      delete win.__ccGolfTeardown;
+    },
+
+    /**
+     * PANEL-INITIATED (CCEXT-75). The page only ever accepts; it never dials.
+     * A page-initiated `runtime.connect` is an unaddressed broadcast, so two
+     * windows with the panel open would cross wires and one window's teardown
+     * would strip the other's marks. Accepting a point-to-point port from a
+     * panel that already chose `{tabId, frameId}` makes that structurally
+     * impossible.
+     */
+    onConnect(incoming: chrome.runtime.Port): void {
+      // `portName`, not the GOLF_PORT const up the module. That const is
+      // module scope, and `injected-gate.mjs` failed the build for it —
+      // esbuild kept it as a live binding the page would not have. Everything
+      // this function needs comes through `args`.
+      if (incoming.name !== portName) return;
+      port = incoming;
+      incoming.onDisconnect.addListener(() => {
+        port = null;
+        // Doug's rule, literally: the marks live exactly as long as the panel.
+        // Closing it — or navigating, or switching tab — drops the port, and
+        // this is the whole of "just remove them on destroy".
+        //
+        // BUT ONLY WHILE THIS INSTALL IS THE ONE ON THE PAGE. A port outlives
+        // the listener that accepted it: a re-caddy (`answer-desk.ts#scan`)
+        // disconnects the old port and later injects a fresh painter, and
+        // nothing orders those two deliveries to this frame. If the disconnect
+        // lands SECOND, the repaint guard has already run this install's
+        // teardown and a successor owns the flag. The two obvious bodies are
+        // both wrong here:
+        //
+        //   - Read `win.__ccGolfTeardown` late, as this did before CCEXT-82,
+        //     and a stale port strips the marks the successor just painted.
+        //     (That late read was also, by accident, what kept the never-
+        //     removed listeners harmless — each stale one called the CURRENT
+        //     teardown and the null check absorbed the duplicate. The listener
+        //     is removed on teardown now, so there are no stale listeners and
+        //     that accident is no longer load-bearing.)
+        //   - Call our own teardown unconditionally, and a superseded install
+        //     re-runs a body that ends in `delete win.__ccGolfTeardown`,
+        //     taking the successor's flag with it and leaving ITS marks with
+        //     no teardown path at all.
+        //
+        // So: identity. Ours, and still current. Otherwise this port belongs
+        // to a scan that is already gone, and there is nothing left to do.
+        if (win.__ccGolfTeardown === life.teardown) life.teardown();
+      });
+    },
   };
 
-  // PANEL-INITIATED (CCEXT-75). The page only ever accepts; it never dials.
-  // A page-initiated `runtime.connect` is an unaddressed broadcast, so two
-  // windows with the panel open would cross wires and one window's teardown
-  // would strip the other's marks. Accepting a point-to-point port from a
-  // panel that already chose `{tabId, frameId}` makes that structurally
-  // impossible.
-  chrome.runtime.onConnect.addListener((incoming) => {
-    // `portName`, not the GOLF_PORT const three lines up the module. That
-    // const is module scope, and `injected-gate.mjs` failed the build for it —
-    // esbuild kept it as a live binding the page would not have. Everything
-    // this function needs comes through `args`.
-    if (incoming.name !== portName) return;
-    port = incoming;
-    incoming.onDisconnect.addListener(() => {
-      port = null;
-      // Doug's rule, literally: the marks live exactly as long as the panel.
-      // Closing it — or navigating, or switching tab — drops the port, and
-      // this is the whole of "just remove them on destroy".
-      const teardown = win.__ccGolfTeardown;
-      if (teardown) teardown();
-    });
-  });
+  win.__ccGolfTeardown = life.teardown;
+  chrome.runtime.onConnect.addListener(life.onConnect);
 
   return true;
 }
